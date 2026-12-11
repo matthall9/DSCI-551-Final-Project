@@ -1,4 +1,3 @@
-# DSCI-551-Final-Project
 # LA Metro Bike Share Database
 
 This project converts public LA Metro Bike Share trip files and station metadata into a reproducible MySQL database with a Streamlit query interface.
@@ -17,14 +16,14 @@ The database contains:
 
 The project focuses on:
 
-- relational database design
-- reproducible data cleaning and loading
-- primary and foreign-key relationships
-- application-driven SQL queries
+- Relational database design
+- Reproducible data cleaning and loading
+- Primary- and foreign-key relationships
+- Application-driven SQL queries
 - B+ tree indexes
-- composite-index column order
+- Composite-index column order
 - `EXPLAIN ANALYZE`
-- query-plan and performance comparison
+- Query-plan and performance comparison
 
 ## Data Source
 
@@ -34,42 +33,44 @@ The repository includes:
 
 - 2025 Q1 trip data
 - 2025 Q2 trip data
-- the station table updated October 15, 2026
+- The station table updated October 15, 2026
 
-Metro publishes one anonymized trip CSV per quarter and a separate station table.
+Metro publishes one anonymized trip CSV per quarter and a separate station table. Because the station file is a current snapshot, its status information should not be interpreted as the historical status of each station during the 2025 trip period.
 
 ## Database Design
 
-The database uses two main tables:
+The database uses two main tables.
 
 ### `stations`
 
 Stores each station once, including:
 
-- station ID
-- station name
-- go-live date
-- region
-- current status
+- Station ID
+- Station name
+- Go-live date
+- Region
+- Current status
 
 ### `trips`
 
 Stores one row per trip, including:
 
-- trip ID
-- duration
-- start and end timestamps
-- starting and ending station IDs
-- coordinates
-- bike and pass information
-- route category
-- source quarter
+- Trip ID
+- Duration
+- Start and end timestamps
+- Starting and ending station IDs
+- Coordinates
+- Bike and pass information
+- Route category
+- Source quarter
 
 `start_station_id` and `end_station_id` are foreign keys referencing `stations.station_id`.
 
+This design avoids repeating station names, regions, opening dates, and statuses in every trip record. One station can be referenced by many trips, producing two many-to-one relationships: one for departure stations and one for destination stations.
+
 ## Query Interface
 
-The Streamlit application retrieves all displayed results live from MySQL.
+The Streamlit application retrieves all displayed results live from MySQL. None of the displayed query results are hardcoded.
 
 It provides four views:
 
@@ -84,14 +85,21 @@ The representative query asks:
 
 > What were the ten longest trips departing from 7th & Flower during March 2025?
 
-The baseline uses a single-column index on `start_station_id`.
+The baseline database uses a single-column index on `start_station_id`. MySQL can use that index to locate all trips from the selected station, but it must then filter those trips by date.
 
-The improved design adds:
+The improved design adds the following composite index:
 
 ```sql
 CREATE INDEX idx_trips_start_station_time
 ON trips (start_station_id, start_time);
 ```
+
+The column order matches the query conditions:
+
+1. An equality condition on `start_station_id`
+2. A range condition on `start_time`
+
+This allows MySQL to locate trips from the selected station during the selected date range directly.
 
 In one representative run:
 
@@ -103,7 +111,7 @@ In one representative run:
 
 The composite index reduced the number of index rows read by approximately 82.5%.
 
-The duration sort remains because the index is ordered by station and start time rather than by duration.
+The duration sort remains in the improved plan because the index is ordered by station and start time, not by trip duration. The index improves the filtering stage without eliminating the final sort.
 
 ## Repository Structure
 
@@ -136,13 +144,13 @@ The duration sort remains because the index is ordered by station and start time
 ### 1. Clone the repository
 
 ```bash
-git clone REPOSITORY_URL
-cd metro_bike_share_project
+git clone https://github.com/matthall9/DSCI-551-Final-Project.git
+cd DSCI-551-Final-Project
 ```
 
-Replace `REPOSITORY_URL` with this repository's URL.
-
 ### 2. Create and activate a virtual environment
+
+On macOS or Linux:
 
 ```bash
 python3 -m venv .venv
@@ -152,10 +160,11 @@ source .venv/bin/activate
 On Windows:
 
 ```bash
+python -m venv .venv
 .venv\Scripts\activate
 ```
 
-### 3. Install dependencies
+### 3. Install the dependencies
 
 ```bash
 python -m pip install -r requirements.txt
@@ -167,13 +176,13 @@ Open `sql/schema.sql` in MySQL Workbench and run the entire script.
 
 This creates:
 
-- the `metro_bike_share` database
-- the `stations` table
-- the `trips` table
-- primary keys
-- foreign keys
-- baseline indexes
-- the nonnegative-duration constraint
+- The `metro_bike_share` database
+- The `stations` table
+- The `trips` table
+- Primary keys
+- Foreign keys
+- Baseline indexes
+- The nonnegative-duration constraint
 
 ### 5. Load the data
 
@@ -183,17 +192,26 @@ From the repository root, run:
 python load_data.py
 ```
 
-Enter the same local MySQL username and password used in Workbench.
+Enter the same local MySQL username and password used in MySQL Workbench.
 
 The loader:
 
-- reads the three CSV files in `data`
-- standardizes column names and timestamps
-- removes blank and duplicate station rows
-- checks for duplicate trip IDs and negative durations
-- verifies station references
-- loads stations before trips
-- reports final row counts and loading time
+- Reads the three CSV files in `data`
+- Standardizes column names and timestamps
+- Removes blank and duplicate station rows
+- Checks for duplicate trip IDs and negative durations
+- Verifies station references
+- Loads stations before trips
+- Reports final row counts and loading time
+
+A successful load should report:
+
+```text
+Stations in MySQL: 456
+Trips in MySQL:    219,025
+2025 Q1 trips:     95,916
+2025 Q2 trips:     123,109
+```
 
 ### 6. Run the Streamlit application
 
@@ -201,13 +219,13 @@ The loader:
 python -m streamlit run app.py
 ```
 
-Open the displayed local URL, enter the MySQL credentials, and click **Connect to MySQL**.
+Open the local URL displayed in the terminal. Enter the local MySQL credentials if prompted.
 
 ## Reproducing the Index Experiment
 
 For a newly created database, the composite index is initially absent.
 
-Run the scripts in this order using MySQL Workbench:
+Run these scripts in order using MySQL Workbench:
 
 1. `01_database_and_schema.sql`
 2. `02_query_workload.sql`
@@ -215,7 +233,9 @@ Run the scripts in this order using MySQL Workbench:
 4. `04_create_index.sql`
 5. `05_improved_plan.sql`
 
-Compare the output of scripts 3 and 5.
+Compare the `EXPLAIN ANALYZE` output from scripts 3 and 5.
+
+The baseline plan uses the single-column station index. The improved plan uses the composite station-and-time index.
 
 After completing the experiment, run:
 
@@ -223,14 +243,15 @@ After completing the experiment, run:
 00_reset_experiment.sql
 ```
 
-This removes the composite index and restores the baseline state.
+This removes the composite index and restores the baseline database state.
 
-Do not run the reset script when the composite index is already absent, because there will be no index to drop.
+Do not run the reset script when the composite index is already absent because there will be no index to drop.
 
 ## Documentation
 
-- [`docs/project_proposal.pdf`](docs/project_proposal.pdf)
-- [`docs/final_report.pdf`](docs/final_report.pdf)
+- [Project proposal](docs/project_proposal.pdf)
+- [Final report (PDF)](docs/final_report.pdf)
+- [Final report (Word)](docs/final_report.docx)
 
 ## Author
 
